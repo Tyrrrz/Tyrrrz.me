@@ -1169,9 +1169,9 @@ TextTokenizer.cs(22,37): error IDE0055: Fix formatting
 TextTokenizer.cs(25,13): error IDE0055: Fix formatting
 ```
 
-In effect, setting `<EnforceCodeStyleInBuild>` to `true` turns our style guide into a hard requirement — if the source code does not conform to the specified rules, it will simply not be able to compile. This is especially valuable in collaborative environments, as it guarantees consistency for all developers, even if they don't get EditorConfig feedback in their IDEs (or choose to ignore it).
+In effect, setting `<EnforceCodeStyleInBuild>` to `true` turns our style guide into a hard requirement — if the source code does not conform to the specified rules, it will simply not be able to compile. This is especially valuable in collaborative environments, as it guarantees consistency for all developers, even if they don't receive EditorConfig feedback in their IDEs (or choose to ignore it).
 
-Now, to fix all those issues and bring that file in line with our conventions, we can use the `dotnet format` command, provided by the .NET SDK. It will automatically resolve the relevant configuration and apply the necessary changes, reformatting our example snippet to look like this:
+Now, to fix all those style issues in our solution, we can use the built-in `dotnet format` command, which will automatically resolve the relevant configuration and apply the necessary changes to bring all files in line with the expected conventions. The example snippet from earlier would then be reformatted to look like this:
 
 ```csharp TextTokenizer.cs
 using System;
@@ -1206,7 +1206,9 @@ public class TextTokenizer
 }
 ```
 
-From a practical standpoint, the main benefit of automated formatting isn't so much that it's able to clean up particularly messy source files, but rather that it lets us stop thinking about styling altogether. By delegating that responsibility to a tool, we are free to author code in any shape we find convenient in the moment, knowing that it will ultimately end up with the expected presentation anyway.
+As you can see,...
+
+From a practical standpoint, the main benefit of automated formatting isn't so much that it's able to clean up particularly messy source files, but rather that it lets us stop thinking about styling altogether. By delegating that responsibility to a tool, we are free to author code in any shape we find convenient in the moment, knowing that it will ultimately end up with the proper presentation anyway.
 
 ### Zero-configuration formatting with CSharpier
 
