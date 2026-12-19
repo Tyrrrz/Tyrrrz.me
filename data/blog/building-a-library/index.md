@@ -1,5 +1,5 @@
 ---
-title: "The Invisible Parts of Library Development in .NET"
+title: "The Quiet Parts of Library Development in .NET"
 date: "2026-11-11"
 ---
 
@@ -19,7 +19,7 @@ For our example, we'll start with a simple setup: a `MyLibrary` project that hou
 
 ```bash
 dotnet new classlib -n MyLibrary -o MyLibrary
-dotnet new xunit -n MyLibrary.Tests -o MyLibrary.Tests
+dotnet new mstest --sdk -n MyLibrary.Tests -o MyLibrary.Tests
 
 dotnet new sln -n MyLibrary -f slnx
 dotnet sln add MyLibrary/MyLibrary.csproj
@@ -173,13 +173,7 @@ Running `dotnet new` earlier created a `Directory.Build.props` file, but left it
   <!-- Compiler options -->
   <PropertyGroup>
     <LangVersion>latest</LangVersion>
-    <Nullable>annotations</Nullable>
-    <Nullable
-      Condition="$([MSBuild]::IsTargetFrameworkCompatible(
-        '$(TargetFramework)',
-        'netstandard2.1'
-      ))"
-    >enable</Nullable>
+    <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
@@ -214,13 +208,7 @@ The default behavior is a sensible safeguard, seeing as language constructs may 
 
 Therefore, explicitly setting the language version forces the compiler to ignore the official guidelines and evaluate the availability of each language feature independently from the target framework. Doing so immediately unlocks some of the newest syntactic sugar, while also allowing more complex constructs to be manually backported using [polyfills](<https://en.wikipedia.org/wiki/Polyfill_(programming)>).
 
-Following that, we enable the [**Nullable Reference Types**](https://learn.microsoft.com/dotnet/csharp/nullable-references) feature of the C# compiler (**`<Nullable>`**), as it is a great way to improve the safety of our code and to accurately advertise the capabilities of our APIs. There are two modes in which this feature can be configured: `annotations`, which instructs the compiler to emit nullability annotations for all types and members that we define; and `enable`, which also produces compiler warnings about related violations during development.
-
-Just like many other language and compiler features, Nullable Reference Types is subject to certain availability constraints. In its native form, NRT was introduced with the release of C# 8 and .NET Core 3.0 — and, although it's possible to backport the bits required to annotate our own types, the compiler checks are not going to be very useful when targeting frameworks that don't provide nullability information themselves.
-
-Because of that, we configure this feature in a conditional way: activating the `annotations` mode as the baseline for all targets, while extending to the `enable` mode for the frameworks that fully support it. This way, our assemblies will always include nullability annotations, but we'll only get the corresponding warnings when building against newer frameworks.
-
-Note how the example above relies on the `Condition="..."` attribute to validate framework compatibility. Instead of hard-coding a sequence of separate checks for each specific framework that our projects may target, we can rely on the [`IsTargetFrameworkCompatible(...)`](https://learn.microsoft.com/visualstudio/msbuild/property-functions#msbuild-property-functions) function to establish a version boundary that accounts for different flavors of .NET. In this case, NRT will be fully enabled for .NET Standard 2.1, .NET Core 3.0 (which implements it), as well as any newer version of either.
+Following that, we enable the [**Nullable Reference Types**](https://learn.microsoft.com/dotnet/csharp/nullable-references) feature of the C# compiler (**`<Nullable>`**), which makes nullability an explicit part of the type system. This is a great way to improve the safety of our code and to accurately advertise the capabilities of our APIs, letting both us and our consumers catch potential `null` misuse at compile time instead of discovering it at runtime.
 
 To round off the first section, we also set the **`<TreatWarningsAsErrors>`** property to `true`, directing the compiler to block the build if any warnings are encountered. In effect, this will force us to address every reported issue in the codebase — either by fixing it or by explicitly suppressing it. Such a strict policy generally works well for library projects as they tend to have higher expectations around code quality.
 
@@ -336,6 +324,12 @@ With the target frameworks in place, the library has its intended compatibility 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.0;net6.0;net7.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
+    <Nullable
+      Condition="!$([MSBuild]::IsTargetFrameworkCompatible(
+        '$(TargetFramework)',
+        'netstandard2.1'
+      ))"
+    >annotations</Nullable>
     <IsTrimmable
       Condition="$([MSBuild]::IsTargetFrameworkCompatible(
         '$(TargetFramework)',
@@ -354,13 +348,19 @@ With the target frameworks in place, the library has its intended compatibility 
 </Project>
 ```
 
-In the snippet above, we start by setting **`<IsPackable>`** to `true`, which declares our intent to include this project in the packaging process. As you may recall, the baseline configuration in `Directory.Build.props` established `false` as the default value for this property, so we must explicitly opt in to produce NuGet packages.
+In the snippet above, we start by setting **`<IsPackable>`** to `true`, which declares our intent to include this project in the packaging process. As you may recall, the baseline configuration in `Directory.Build.props` established `false` as the default value for this property, so we must explicitly opt in to be able to produce NuGet packages later on.
 
-Following that, we also set **`<IsTrimmable>`** and **`<IsAotCompatible>`** to `true`, signaling to the .NET toolchain that our library is designed to be compatible with [assembly trimming](https://learn.microsoft.com/dotnet/core/deploying/trimming/prepare-libraries-for-trimming) and [native ahead-of-time (AOT) compilation](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#aot-compatibility-analyzers). In effect, these properties activate Roslyn analyzers that impose certain restrictions on the code, helping to ensure that the corresponding features can be applied safely.
+Next, we also add an override that adjusts how `<Nullable>` is applied to some of our targets. Although nullability checks do technically work on any framework, they rely on corresponding attributes in the base libraries to produce accurate feedback. Because those attributes are only provided starting with .NET Standard 2.1 and .NET Core 3.0, building against older versions of .NET may produce misleading warnings.
+
+Rather than disabling the feature outright in such cases, we switch it to the `annotations` mode, which still emits nullability metadata into the assembly, but omits the associated compile-time checks when the library is built. This way, our consumers always get accurate nullability information, while the diagnostics are only reported for frameworks that can properly back them up.
+
+Note how the example above uses `Condition="..."` to validate framework compatibility: instead of hard-coding a separate check for each of our project's targets, we can leverage the [`IsTargetFrameworkCompatible(...)`](https://learn.microsoft.com/visualstudio/msbuild/property-functions#msbuild-property-functions) function to establish a version boundary that accounts for different flavors of .NET. In this case, the override applies solely to `netstandard2.0`, leaving the feature fully enabled for everything else.
+
+Following that, we set **`<IsTrimmable>`** and **`<IsAotCompatible>`** to `true`, signaling to the .NET toolchain that our library is designed to be compatible with [assembly trimming](https://learn.microsoft.com/dotnet/core/deploying/trimming/prepare-libraries-for-trimming) and [native ahead-of-time (AOT) compilation](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#aot-compatibility-analyzers). In effect, these properties activate Roslyn analyzers that impose certain restrictions on the code, helping to ensure that the corresponding features can be applied safely.
 
 Although not formally required, support for static build optimizations is rapidly gaining importance in the .NET ecosystem, especially in the development contexts with significant resource constraints, such as embedded and mobile environments. Enforcing compatibility with these optimizations from the outset can therefore make the library usable in a broader range of applications, while avoiding a potential refactoring effort later on.
 
-Similar to _Nullable Reference Types_, the flow analyzers for trimming and AOT both rely on framework annotations, but there's no equivalent fallback mode to establish a baseline across all targets. As a result, we enable **`<IsTrimmable>`** and **`<IsAotCompatible>`** only for .NET 6.0+ and .NET 7.0+ respectively — where the necessary annotations are available — and also include `net6.0` and `net7.0` as intermediate targets, so the properties take effect on the earliest eligible frameworks.
+Similar to the nullability checks, the flow analyzers for trimming and AOT both rely on framework attributes, but there's no equivalent fallback mode to establish a baseline across all targets. As a result, we enable **`<IsTrimmable>`** and **`<IsAotCompatible>`** only for .NET 6.0+ and .NET 7.0+ respectively — where the necessary metadata is available — and include `net6.0` and `net7.0` as intermediate targets, so the properties take effect on the earliest eligible frameworks.
 
 Finally, we set the **`<GenerateDocumentationFile>`** property to `true` as well, instructing the build process to extract [structured XML comments](https://learn.microsoft.com/dotnet/csharp/programming-guide/xmldoc) from the source code and put them in a dedicated file. This file then gets automatically included in the output NuGet package, providing inline documentation for the consumers of the library right in their IDEs.
 
@@ -1030,7 +1030,7 @@ For code formatting, among other things, this foundation provided the means to d
 
 Since .NET 5, the SDK also comes with dedicated, built-in tooling for enforcing consistent formatting in C# (and VB) projects, based on Roslyn and the well-established [EditorConfig](https://editorconfig.org) standard. This tooling is designed to be opt-in, relatively unopinionated, and highly customizable — featuring a wide variety of analyzers that cover everything from whitespace control to language idioms.
 
-To make use of it, we first need to create an `.editorconfig` file that will serve as the formal style guide for our codebase. Although it's possible to generate one through `dotnet new editorconfig`, the default template populates it with hundreds of predefined settings, which can be overwhelming early on. Instead, let's manually establish a smaller ruleset that focuses on a few general layout conventions and C#-specific preferences:
+To make use of it, we first need to create an `.editorconfig` file that will serve as the formal style guide for our codebase. Although it's possible to generate one through `dotnet new editorconfig`, the default template populates it with hundreds of predefined settings, which can be overwhelming early on. Instead, let's manually establish a smaller ruleset that focuses on general layout conventions and a few C#-specific preferences:
 
 ```ini .editorconfig
 root = true
@@ -1103,7 +1103,7 @@ Out of the box, many IDEs will detect these rules automatically and apply them t
 
   <PropertyGroup>
     <LangVersion>latest</LangVersion>
-    <Nullable>annotations</Nullable>
+    <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- ... -->
 
@@ -1151,7 +1151,7 @@ public class TextTokenizer
 }
 ```
 
-With the new setup, attempting to run `dotnet build` on the solution will cause the tooling to flag each of these violations according to the severity assigned in the EditorConfig file. Since we have `<TreatWarningsAsErrors>` enabled as well, our warning-level diagnostics force the build to fail outright, emitting the following messages in the process:
+With the style now enforced by the SDK, attempting to run `dotnet build` on the solution will cause the tooling to flag each of these violations according to the severity assigned in the EditorConfig file. Since we have `<TreatWarningsAsErrors>` enabled as well, our warning-level diagnostics fail the build outright, emitting the following messages in the process:
 
 ```
 TextTokenizer.cs(9,3): error IDE0055: Fix formatting
@@ -1169,9 +1169,9 @@ TextTokenizer.cs(22,37): error IDE0055: Fix formatting
 TextTokenizer.cs(25,13): error IDE0055: Fix formatting
 ```
 
-In effect, setting `<EnforceCodeStyleInBuild>` to `true` turns our style guide into a hard requirement — if the source code does not conform to the specified rules, it will simply not be able to compile. This is especially valuable in collaborative environments, as it guarantees consistency for all developers, even if they don't receive EditorConfig feedback in their IDEs (or choose to ignore it).
+In effect, this setup turns our style guide into a hard requirement — any code that doesn't conform to the specified rules will simply not compile. In collaborative scenarios, this delivers exactly the outcome we were after, as consistent styling becomes a shared guarantee rather than something left to the discretion of each contributor.
 
-Now, to fix all those style issues in our solution, we can use the built-in `dotnet format` command, which will automatically resolve the relevant configuration and apply the necessary changes to bring all files in line with the expected conventions. The example snippet from earlier would then be reformatted to look like this:
+Now, to fix all those style issues in our solution, we can use the built-in `dotnet format` command, which automatically detects EditorConfig rules and applies the necessary changes to bring our source files in line with the chosen conventions. Running it against our example snippet from earlier would transform it to look like this:
 
 ```csharp TextTokenizer.cs
 using System;
@@ -1206,21 +1206,17 @@ public class TextTokenizer
 }
 ```
 
-As you can see,...
+From a practical standpoint, the main benefit of automated formatting isn't so much that it's able to clean up particularly messy source files, but rather that it lets us stop thinking about styling altogether. By delegating that responsibility to a tool, we are free to author code in any shape we find convenient in the moment, knowing that it will ultimately end up with the expected presentation anyway.
 
-From a practical standpoint, the main benefit of automated formatting isn't so much that it's able to clean up particularly messy source files, but rather that it lets us stop thinking about styling altogether. By delegating that responsibility to a tool, we are free to author code in any shape we find convenient in the moment, knowing that it will ultimately end up with the proper presentation anyway.
+### Formatting with CSharpier
 
-### Zero-configuration formatting with CSharpier
+The SDK's built-in formatter doesn't make any assumptions about your preferences and relies solely on the rules that you define in the `.editorconfig` file. This aligns well with the overall philosophy of .NET, which tends to favor choice over convention in most of its design. In practice, however, spelling out a coding style rule by rule can be tedious, and agreeing on one as a team leaves plenty of room for bikeshedding.
 
-Despite its name, `<EnforceCodeStyleInBuild>` does not actually run `dotnet format` as part of the build. Instead, it only enables the analyzer-backed code-style diagnostics during compilation, turning violations into warnings or errors according to their configured severity. This covers semantic conventions such as preferring `var` or expression-bodied members, but leaves purely textual concerns like indentation, spacing, and line breaks unenforced.
+Of course, there's no particular reason why the style guide we follow has to be one we came up with ourselves. If what matters is that the codebase looks consistent, it's often easier to adopt an existing style wholesale than to work out every detail from scratch. In essence, that is the main appeal of opinionated formatters, such as JavaScript's [Prettier](https://github.com/prettier/prettier), Python's [Black](https://github.com/psf/black), Go's [`gofmt`](https://pkg.go.dev/cmd/gofmt), and Rust's [`rustfmt`](https://github.com/rust-lang/rustfmt) — these tools make the styling decisions for you, so that you can focus on more important things instead.
 
-If we want the build to normalize those aspects as well, we can go a step further and integrate the full formatter through a custom MSBuild task that invokes `dotnet format` automatically. This closes the loop between writing and formatting code, but comes at a considerable performance cost: `dotnet format` is relatively slow, and running it as part of every build can make the development cycle noticeably less responsive.
+In .NET, this role is fulfilled by [CSharpier](https://github.com/belav/csharpier)
 
-Performance aside, the formatter's extensive configuration surface presents another problem. Having so many rules to choose from makes it easy to get drawn into bike-shedding over inconsequential details such as line widths and bracket placement. Some options may also interact in unexpected ways or even directly conflict with one another, causing their respective fixes to fight over the same code and, in extreme cases, leaving source files in a broken state.
-
-This is why I personally prefer to use [CSharpier](https://github.com/belav/csharpier) instead. It takes inspiration from JavaScript's [Prettier](https://github.com/prettier/prettier) and builds upon the idea that most developers don't care which formatting style is used, as long as it's consistent and doesn't require manual intervention. As such, CSharpier offers (almost) no configuration options and works out of the box.
-
-You can use CSharpier as a command-line tool or through one of its many IDE extensions, but I think it shines the most when integrated directly into your build pipeline through a — you guessed it — another MSBuild extension. To do that, let's add `CSharpier.MSBuild` as a development dependency in our projects:
+You can use CSharpier as a command-line tool or through one of its many IDE extensions, but I think it shines the most when integrated directly into your build pipeline through a — you guessed it — another MSBuild extension. To do that, let's add `CSharpier.MsBuild` as a development dependency in our projects:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1234,7 +1230,7 @@ You can use CSharpier as a command-line tool or through one of its many IDE exte
   <ItemGroup>
     <!-- ... -->
 
-    <PackageReference Include="CSharpier.MSBuild" Version="1.3.0" PrivateAssets="all" />
+    <PackageReference Include="CSharpier.MsBuild" Version="1.4.3" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
@@ -1247,29 +1243,38 @@ With this setup in place, formatting effectively becomes a non-concern during lo
 For example, you might start off with a method that looks like this:
 
 ```csharp
-public static string GetSlug( string title ){
-    if (string.IsNullOrWhiteSpace(title))
-    { throw new ArgumentException("Title cannot be empty.", nameof(title)); }
+using System;
+using System.Collections.Generic;
+using System.Linq;
 
-    return string.Join("-",
-      title.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(part => part.ToLowerInvariant())
-    );
-}
-```
+namespace MyLibrary;
 
-After a build, it will be reformatted automatically into something like this:
-
-```csharp
-public static string GetSlug(string title)
+public class TextTokenizer
 {
-    if (string.IsNullOrWhiteSpace(title))
-        throw new ArgumentException("Title cannot be empty.", nameof(title));
+    public bool IsDelimiter(char c)
+    {
+        return c == ',' || c == ';' || char.IsWhiteSpace(c);
+    }
 
-    return string.Join(
-        "-",
-        title.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Select(part => part.ToLowerInvariant())
-    );
+    public IReadOnlyList<string> SplitAndTrim(string source)
+    {
+        if (string.IsNullOrEmpty(source))
+        {
+            return Array.Empty<string>();
+        }
+
+        var tokens = source.Split(new char[] { ',', ';' });
+        List<string> result = new List<string>();
+
+        foreach (var token in tokens)
+        {
+            var cleaned = token.Trim();
+            if (!string.IsNullOrEmpty(cleaned))
+                result.Add(cleaned);
+        }
+
+        return result;
+    }
 }
 ```
 
